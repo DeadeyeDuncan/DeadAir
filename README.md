@@ -27,7 +27,7 @@ of seconds.
     cross-vendor, so one binary covers **AMD, Nvidia, and Intel** GPUs with no
     CUDA/ROCm requirement — and all features (GPU ASR + the GPU-only live pill)
     work on any of them. For maximum per-vendor throughput you may instead supply
-    a **CUDA** (Nvidia) or **SYCL** (Intel) build — see [GPU backends](#gpu-backends--amd--nvidia--intel) below.
+    a **CUDA** (Nvidia) or **SYCL** (Intel) build — see [GPU backends](#gpu-backends-amd--nvidia--intel) below.
   - **CPU** — `faster-whisper` (`small`, int8) in-process, the guaranteed-works
     baseline and automatic fallback. Runs on any modern x86-64 CPU — **AMD or
     Intel** — auto-using AVX2/AVX-512 where available.
@@ -137,7 +137,7 @@ tools/whisper/                whisper-server.exe goes here (gitignored)
   pulled: `ollama pull qwen3:8b`. An existing config.json keeps its stored model until changed in Settings (no auto-migration).
 - **For the GPU engine:** a whisper.cpp `whisper-server.exe` in `tools/whisper/`
   and a GGML model at `models/ggml-large-v3-turbo.bin`. Both are gitignored —
-  download or build them yourself (see [GPU backends](#gpu-backends--amd--nvidia--intel)
+  download or build them yourself (see [GPU backends](#gpu-backends-amd--nvidia--intel)
   for which build to grab per vendor). Without them, `engine=auto` simply falls
   back to CPU.
 
