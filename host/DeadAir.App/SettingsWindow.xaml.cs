@@ -35,7 +35,8 @@ public partial class SettingsWindow : Window
         _config = config;
         _onSaved = onSaved;
         _ollama = ollama;
-        foreach (var k in HotkeyChoices)
+        // A hand-edited key (e.g. "F14") is listed too, so Save keeps it.
+        foreach (var k in ChoiceList.WithCurrent(HotkeyChoices, _config.Hotkey.Key))
             HotkeyBox.Items.Add(new ComboBoxItem { Content = k });
         Select(HotkeyBox, _config.Hotkey.Key);
         Select(EngineBox, _config.Asr.Engine);
