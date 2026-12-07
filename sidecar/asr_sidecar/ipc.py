@@ -9,7 +9,12 @@ _emit_lock = threading.Lock()
 def emit(obj: dict, stream=None) -> None:
     stream = stream if stream is not None else sys.stdout
     with _emit_lock:
-        stream.write(json.dumps(obj, ensure_ascii=False) + "\n")
+        # ASCII-escaped (\uXXXX) on purpose: on Windows a piped stdout uses
+        # the ANSI codepage unless UTF-8 mode is on, and a raw non-ASCII char
+        # (a path under a non-Latin user folder, a transcript) would raise
+        # UnicodeEncodeError here — from the error handler too, ending the
+        # loop. The escapes are lossless; the host's JSON parser decodes them.
+        stream.write(json.dumps(obj) + "\n")
         stream.flush()
 
 

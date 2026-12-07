@@ -97,3 +97,28 @@ def test_valid_commands_still_work_after_bad_ones(monkeypatch):
     kinds = [e["event"] for e in events]
     assert kinds == ["error", "error", "ready", "recording", "empty"], events
     assert events[2] == {"event": "ready", "engine": "cpu", "model": "small"}
+
+
+def test_non_ascii_error_message_on_cp1252_stdout_keeps_loop_alive(monkeypatch):
+    # On Windows a piped stdout uses the ANSI codepage (cp1252 and the like)
+    # unless UTF-8 mode is on. A handler error whose message holds characters
+    # that codepage can't encode (here a path under a non-Latin user folder)
+    # used to make the except handler's own emit raise UnicodeEncodeError —
+    # ending the loop. Protocol output must be ASCII-escaped JSON.
+    monkeypatch.setattr(main_mod, "create_engine", lambda cfg, emit: _FakeEngine())
+    raw = io.BytesIO()
+    out = io.TextIOWrapper(raw, encoding="cp1252", newline="\n")
+    path = "C:\\Users\\日本\\missing.wav"
+    lines = [json.dumps({"cmd": "transcribe_wav", "path": path}),
+             '{"cmd": "bogus"}',
+             '{"cmd": "shutdown"}']
+    monkeypatch.setattr(sys, "stdin", io.StringIO("".join(l + "\n" for l in lines)))
+    monkeypatch.setattr(sys, "stdout", out)
+    main_mod.main()
+    out.flush()
+    events = [json.loads(l) for l in raw.getvalue().decode("ascii").splitlines()]
+    assert len(events) == 2, events
+    assert events[0]["event"] == "error" and events[0]["where"] == "asr"
+    assert "日本" in events[0]["message"]
+    assert events[1] == {"event": "error", "where": "ipc",
+                         "message": "unknown cmd: bogus"}
