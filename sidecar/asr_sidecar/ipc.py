@@ -19,7 +19,14 @@ def emit(obj: dict, stream=None) -> None:
 
 
 def read_commands(stream=None, err_stream=None):
-    stream = stream if stream is not None else sys.stdin
+    if stream is None:
+        stream = sys.stdin
+        # On Windows a piped stdin uses the ANSI codepage unless UTF-8 mode
+        # is on, and a byte it can't decode would raise UnicodeDecodeError
+        # from the iterator below — ending the generator and the sidecar.
+        # Replaced with U+FFFD, the line is answered as bad json instead.
+        if hasattr(stream, "reconfigure"):
+            stream.reconfigure(errors="replace")
     for line in stream:
         line = line.strip()
         if not line:

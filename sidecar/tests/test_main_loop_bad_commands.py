@@ -78,7 +78,7 @@ def test_bad_command_emits_ipc_error_and_loop_continues(monkeypatch, bad):
                          "message": "unknown cmd: bogus"}
 
 
-@pytest.mark.parametrize("bad", ["[1]", '"x"', "5", "null"])
+@pytest.mark.parametrize("bad", ["[1]", '"x"', "5", "null", "true"])
 def test_non_object_command_message(monkeypatch, bad):
     events = _run(monkeypatch, [bad, '{"cmd": "shutdown"}'])
     assert events == [{"event": "error", "where": "ipc",
@@ -120,5 +120,27 @@ def test_non_ascii_error_message_on_cp1252_stdout_keeps_loop_alive(monkeypatch):
     assert len(events) == 2, events
     assert events[0]["event"] == "error" and events[0]["where"] == "asr"
     assert "日本" in events[0]["message"]
+    assert events[1] == {"event": "error", "where": "ipc",
+                         "message": "unknown cmd: bogus"}
+
+
+def test_undecodable_stdin_byte_keeps_loop_alive(monkeypatch):
+    # On Windows a piped stdin uses the ANSI codepage (cp1252 and the like)
+    # unless UTF-8 mode is on. A byte that codepage can't decode (0x81 is
+    # unassigned in cp1252) used to raise UnicodeDecodeError out of the stdin
+    # iterator — ending read_commands and main() with it. It must become a
+    # "bad json" ipc error and the loop must answer the next command.
+    monkeypatch.setattr(main_mod, "create_engine", lambda cfg, emit: _FakeEngine())
+    stdin = io.TextIOWrapper(
+        io.BytesIO(b'\x81\n{"cmd": "bogus"}\n{"cmd": "shutdown"}\n'),
+        encoding="cp1252")
+    out = io.StringIO()
+    monkeypatch.setattr(sys, "stdin", stdin)
+    monkeypatch.setattr(sys, "stdout", out)
+    main_mod.main()
+    events = [json.loads(l) for l in out.getvalue().splitlines()]
+    assert len(events) == 2, events
+    assert events[0]["event"] == "error" and events[0]["where"] == "ipc"
+    assert events[0]["message"].startswith("bad json")
     assert events[1] == {"event": "error", "where": "ipc",
                          "message": "unknown cmd: bogus"}
