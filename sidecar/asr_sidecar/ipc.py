@@ -20,8 +20,13 @@ def read_commands(stream=None, err_stream=None):
         if not line:
             continue
         try:
-            yield json.loads(line)
-        except json.JSONDecodeError:
+            obj = json.loads(line)
+        # Not just JSONDecodeError: an overlong integer raises a plain
+        # ValueError and very deep nesting a RecursionError. Either one
+        # escaping here would end the generator — and the sidecar with it.
+        except (ValueError, RecursionError):
             emit({"event": "error", "where": "ipc",
                   "message": f"bad json: {line[:80]}"},
                  stream=err_stream if err_stream is not None else sys.stdout)
+            continue
+        yield obj

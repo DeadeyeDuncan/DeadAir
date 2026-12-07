@@ -109,6 +109,12 @@ def main() -> None:
 
     try:
         for cmd in read_commands():
+            # Valid JSON need not be an object ([1], "x", null): answer and
+            # keep reading — one bad line must never end the loop.
+            if not isinstance(cmd, dict):
+                emit({"event": "error", "where": "ipc",
+                      "message": "bad command: expected a JSON object"})
+                continue
             c = cmd.get("cmd")
             try:
                 if c == "config":
