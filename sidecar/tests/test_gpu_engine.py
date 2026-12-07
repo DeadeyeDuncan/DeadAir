@@ -199,6 +199,132 @@ def test_terminate_reaps_after_kill():
     assert proc.waits == 2   # reaped after the kill, not abandoned
 
 
+def test_transcribe_recovers_on_next_call_after_respawn_timed_out(monkeypatch):
+    # A crash whose respawn doesn't come up within startup_timeout raises
+    # GpuEngineError. A pinned-gpu session (or one whose CPU fallback can't be
+    # built) keeps this engine bound and relies on the next utterance's
+    # self-heal — so the timeout must not leave the engine unable to try again
+    # (it used to close the httpx client, making every later call raise
+    # "client has been closed" instead of respawning).
+    import types
+    import asr_sidecar.engines.gpu_whispercpp as mod
+
+    state = {"up": True, "spawns": 0}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if not state["up"]:
+            raise httpx.ConnectError("[WinError 10061] actively refused")
+        if request.url.path == "/inference":
+            return httpx.Response(200, json={"text": " recovered "})
+        return httpx.Response(200, text="ok")
+
+    class FakeProc:
+        def __init__(self):
+            self.stderr = iter(())
+            self.alive = True
+
+        def poll(self):
+            return None if self.alive else 0
+
+        def terminate(self):
+            self.alive = False
+
+        def kill(self):
+            self.alive = False
+
+        def wait(self, timeout=None):
+            return 0
+
+    procs = []
+
+    def fake_popen(*a, **k):
+        state["spawns"] += 1
+        # The first respawn never comes up; the next one does.
+        state["up"] = state["spawns"] >= 2
+        procs.append(FakeProc())
+        return procs[-1]
+
+    clock = {"t": 0.0}
+
+    def fake_time():
+        clock["t"] += 1.0
+        return clock["t"]
+
+    monkeypatch.setattr(mod.subprocess, "Popen", fake_popen)
+    monkeypatch.setattr(mod, "time", types.SimpleNamespace(
+        time=fake_time, sleep=lambda s: None))
+
+    eng = GpuEngine(server_exe="", model_path="", spawn=False,
+                    startup_timeout=5, transport=httpx.MockTransport(handler))
+    eng._manage_proc = True
+    audio = np.zeros(16000, dtype=np.float32)
+
+    state["up"] = False  # the server crashes
+    with pytest.raises(GpuEngineError, match="not ready"):
+        eng.transcribe(audio)
+    assert not procs[0].alive  # the not-ready child was not left running
+
+    assert eng.transcribe(audio) == "recovered"  # next utterance self-heals
+    assert state["spawns"] == 2
+    eng.close()
+
+
+def test_ctor_startup_timeout_still_closes_client(tmp_path, monkeypatch):
+    # _wait_ready no longer closes the client on timeout (that wedged a later
+    # self-heal), so the ctor's own cleanup must still release it and the
+    # not-ready child must still be stopped.
+    import types
+    import asr_sidecar.engines.gpu_whispercpp as mod
+
+    exe = tmp_path / "whisper-server.exe"
+    exe.write_bytes(b"")
+    model = tmp_path / "m.bin"
+    model.write_bytes(b"")
+
+    class FakeProc:
+        stderr = iter(())
+        alive = True
+
+        def poll(self):
+            return None if self.alive else 0
+
+        def terminate(self):
+            self.alive = False
+
+        def wait(self, timeout=None):
+            return 0
+
+    procs = []
+    created = []
+    real_client = httpx.Client
+
+    def tracking_client(*a, **k):
+        c = real_client(*a, **k)
+        created.append(c)
+        return c
+
+    clock = {"t": 0.0}
+
+    def fake_time():
+        clock["t"] += 1.0
+        return clock["t"]
+
+    monkeypatch.setattr(mod.httpx, "Client", tracking_client)
+    monkeypatch.setattr(mod.subprocess, "Popen",
+                        lambda *a, **k: procs.append(FakeProc()) or procs[-1])
+    monkeypatch.setattr(mod, "time", types.SimpleNamespace(
+        time=fake_time, sleep=lambda s: None))
+
+    def refused(request):
+        raise httpx.ConnectError("[WinError 10061] actively refused")
+
+    with pytest.raises(GpuEngineError, match="not ready"):
+        GpuEngine(server_exe=str(exe), model_path=str(model),
+                  startup_timeout=5, transport=httpx.MockTransport(refused))
+    assert created and created[0].is_closed
+    assert procs and not procs[0].alive
+
+
 # Prefer the DEADAIR_* names (post-rename); accept the legacy LOCALFLOW_* ones.
 _WHISPER_SERVER = (os.environ.get("DEADAIR_WHISPER_SERVER")
                    or os.environ.get("LOCALFLOW_WHISPER_SERVER"))
