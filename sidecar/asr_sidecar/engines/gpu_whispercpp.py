@@ -123,7 +123,10 @@ class GpuEngine(AsrEngine):
                 return  # any HTTP response means the server is up
             except httpx.TransportError:
                 time.sleep(0.5)
-        self.close()
+        # Stop the not-ready child (so it can't hold the port) but keep the
+        # http client open: a respawn timeout must leave the engine able to
+        # self-heal on the next transcribe. The ctor closes the client itself.
+        self._terminate_proc()
         raise GpuEngineError(f"whisper-server not ready after {timeout}s")
 
     def server_log_tail(self, n: int = 12) -> str:
